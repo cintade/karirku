@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "316795101649",
+    "project_id": "karierku-a9a5a",
+    "storage_bucket": "karierku-a9a5a.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:316795101649:android:b713e47e755f7c9db6c0f0",
+        "android_client_info": {
+          "package_name": "com.example.karirku"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAeXarTa8_eUUG_0lZBeIdf49dLFuoPs4U"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
