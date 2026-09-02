@@ -12,6 +12,7 @@
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:karirku/data/models/akademik/mata_kuliah_model.dart';
+import 'package:karirku/data/models/akademik/Sertifikasi_model.dart';
 import 'package:karirku/data/repositories/akademik/akademik_repository.dart';
 import 'akademik_event.dart';
 import 'akademik_state.dart';
@@ -25,6 +26,10 @@ class AkademikBloc extends Bloc<AkademikEvent, AkademikState> {
     on<TambahMataKuliahEvent>(_onTambah);
     on<UpdateNilaiEvent>(_onUpdateNilai);
     on<HapusMataKuliahEvent>(_onHapus);
+    on<UpdateSertifikasiEvent>(_onUpdateSertifikasi); // BARU
+    on<HapusSertifikasiEvent>(_onHapusSertifikasi); // BARU
+    on<UpdateToeflEvent>(_onUpdateToefl); // BARU
+    on<HapusToeflEvent>(_onHapusToefl); // BARU
     on<SubmitDataAkademikEvent>(_onSubmit);
     on<RetryAkademikEvent>(_onRetry);
   }
@@ -39,10 +44,14 @@ class AkademikBloc extends Bloc<AkademikEvent, AkademikState> {
       final results = await Future.wait([
         repository.getKatalogMataKuliah(),
         repository.getMataKuliahDiambil(event.mahasiswaId),
+        repository.getSertifikasiDiambil(event.mahasiswaId), // BARU
+        repository.getToefl(event.mahasiswaId), // BARU
       ]);
 
       final katalog = results[0] as List<MataKuliahModel>;
       final diambil = results[1] as List<MataKuliahDiambilModel>;
+      final sertifikasi = results[2] as List<SertifikasiDiambilModel>;
+      final toefl = results[3] as ToeflDataModel?;
 
       if (katalog.isEmpty) {
         emit(const AkademikError(
@@ -54,6 +63,8 @@ class AkademikBloc extends Bloc<AkademikEvent, AkademikState> {
       emit(AkademikLoaded(
         katalogMataKuliah: katalog,
         mataKuliahDiambil: diambil,
+        sertifikasiDiambil: sertifikasi,
+        toeflData: toefl,
       ));
     } catch (e) {
       emit(AkademikError(message: e.toString()));
@@ -171,6 +182,73 @@ class AkademikBloc extends Bloc<AkademikEvent, AkademikState> {
   }
 
   // ─────────────────────────────────────────────
+  // UPDATE SERTIFIKASI (BARU — opsional, upsert per skema)
+  // Karena document id di Firestore = skema.key, cukup replace/tambah
+  // entri di list lokal dgn skema yang sama (bukan tambah duplikat).
+  // ─────────────────────────────────────────────
+  void _onUpdateSertifikasi(
+      UpdateSertifikasiEvent event, Emitter<AkademikState> emit) {
+    if (state is! AkademikLoaded) return;
+    final current = state as AkademikLoaded;
+
+    final baru = SertifikasiDiambilModel(
+      mahasiswaId: '', // diisi saat submit, sama seperti pola MK
+      skema: event.skema,
+      status: event.status,
+      tanggalUji: event.tanggalUji,
+      noSertifikat: event.noSertifikat,
+      namaSkemaLainnya: event.namaSkemaLainnya, // BARU
+    );
+
+    final tanpaSkemaIni = current.sertifikasiDiambil
+        .where((s) => s.skema != event.skema)
+        .toList();
+
+    emit(current.copyWith(
+      sertifikasiDiambil: [...tanpaSkemaIni, baru],
+      clearError: true,
+    ));
+  }
+
+  // ─────────────────────────────────────────────
+  // HAPUS/RESET SERTIFIKASI (BARU)
+  // ─────────────────────────────────────────────
+  void _onHapusSertifikasi(
+      HapusSertifikasiEvent event, Emitter<AkademikState> emit) {
+    if (state is! AkademikLoaded) return;
+    final current = state as AkademikLoaded;
+
+    final updated = current.sertifikasiDiambil
+        .where((s) => s.skema != event.skema)
+        .toList();
+
+    emit(current.copyWith(sertifikasiDiambil: updated, clearError: true));
+  }
+
+  // ─────────────────────────────────────────────
+  // UPDATE / HAPUS TOEFL (BARU — opsional, data tunggal)
+  // ─────────────────────────────────────────────
+  void _onUpdateToefl(UpdateToeflEvent event, Emitter<AkademikState> emit) {
+    if (state is! AkademikLoaded) return;
+    final current = state as AkademikLoaded;
+
+    emit(current.copyWith(
+      toeflData: ToeflDataModel(
+        skor: event.skor,
+        jenisTes: event.jenisTes,
+        tanggalTes: event.tanggalTes,
+      ),
+      clearError: true,
+    ));
+  }
+
+  void _onHapusToefl(HapusToeflEvent event, Emitter<AkademikState> emit) {
+    if (state is! AkademikLoaded) return;
+    final current = state as AkademikLoaded;
+    emit(current.copyWith(clearToefl: true, clearError: true));
+  }
+
+  // ─────────────────────────────────────────────
   // SUBMIT: Validasi → Simpan ke Firebase
   //
   // Perbedaan dari versi lama:
@@ -234,12 +312,30 @@ class AkademikBloc extends Bloc<AkademikEvent, AkademikState> {
         daftarMK: daftarFinal,
       );
 
+      // BARU: simpan sertifikasi kalau ada yang diisi — TIDAK divalidasi
+      // wajib, list boleh kosong dan itu sah-sah saja.
+      for (final sert in current.sertifikasiDiambil) {
+        await repository.simpanSertifikasi(
+          mahasiswaId: event.mahasiswaId,
+          sertifikasi: sert.copyWith(mahasiswaId: event.mahasiswaId),
+        );
+      }
+
+      // BARU: simpan TOEFL kalau diisi — juga opsional, tidak divalidasi.
+      if (current.toeflData != null) {
+        await repository.simpanToefl(
+          mahasiswaId: event.mahasiswaId,
+          toefl: current.toeflData!,
+        );
+      }
+
       final totalSKS = daftarFinal.fold(0, (s, mk) => s + mk.sks);
 
       emit(AkademikSubmitSuccess(
         jumlahMK: daftarFinal.length,
         totalSKS: totalSKS,
         daftarMK: daftarFinal,
+        jumlahSertifikasiLulus: current.jumlahSertifikasiLulus, // BARU
       ));
     } catch (e) {
       emit(current.copyWith(

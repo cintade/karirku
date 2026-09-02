@@ -48,6 +48,24 @@ Future<void> seedDummyRekomendasi({
     }
   }
 
+  // ── 1b. Seed sertifikasi_diambil (BARU, opsional) ────────────────────
+  // Contoh: mahasiswa dummy sudah LULUS skema Web Developer. Document id
+  // HARUS sama dengan SkemaSertifikasi.key (lihat sertifikasi_model.dart),
+  // di sini 'webDeveloper' — bukan label tampilan 'Web Developer'.
+  await db
+      .collection('data_akademik')
+      .doc(uid)
+      .collection('sertifikasi_diambil')
+      .doc('webDeveloper')
+      .set({
+    'mahasiswaId': uid,
+    'skema': 'webDeveloper',
+    'status': 'lulus',
+    'tanggalUji': Timestamp.now(),
+    'noSertifikat': 'DUMMY-CERT-001',
+    'updatedAt': DateTime.now().millisecondsSinceEpoch,
+  });
+
   // ── 2. Seed hasil_riasec ─────────────────────────────────────────────
   await db.collection('hasil_riasec').doc(uid).set({
     'mahasiswa_id': uid,

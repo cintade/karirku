@@ -10,6 +10,7 @@
 
 import 'package:equatable/equatable.dart';
 import 'package:karirku/data/models/akademik/mata_kuliah_model.dart';
+import 'package:karirku/data/models/akademik/Sertifikasi_model.dart';
 
 abstract class AkademikEvent extends Equatable {
   const AkademikEvent();
@@ -55,6 +56,58 @@ class UpdateNilaiEvent extends AkademikEvent {
 
   @override
   List<Object?> get props => [mataKuliahId, nilai];
+}
+
+/// User mengisi/mengubah status sertifikasi untuk 1 skema.
+/// BARU — bersifat opsional, tidak ikut validasi wajib-isi seperti MK.
+class UpdateSertifikasiEvent extends AkademikEvent {
+  final SkemaSertifikasi skema;
+  final StatusSertifikasi status;
+  final DateTime? tanggalUji;
+  final String? noSertifikat;
+  // BARU: hanya diisi kalau skema == SkemaSertifikasi.lainnya
+  final String? namaSkemaLainnya;
+
+  const UpdateSertifikasiEvent({
+    required this.skema,
+    required this.status,
+    this.tanggalUji,
+    this.noSertifikat,
+    this.namaSkemaLainnya,
+  });
+
+  @override
+  List<Object?> get props =>
+      [skema, status, tanggalUji, noSertifikat, namaSkemaLainnya];
+}
+
+/// User menghapus/reset entri sertifikasi kembali ke "belum diisi"
+class HapusSertifikasiEvent extends AkademikEvent {
+  final SkemaSertifikasi skema;
+  const HapusSertifikasiEvent({required this.skema});
+  @override
+  List<Object?> get props => [skema];
+}
+
+/// BARU: User mengisi/mengubah data TOEFL (opsional, tunggal per mahasiswa)
+class UpdateToeflEvent extends AkademikEvent {
+  final int skor;
+  final JenisTesToefl? jenisTes;
+  final DateTime? tanggalTes;
+
+  const UpdateToeflEvent({
+    required this.skor,
+    this.jenisTes,
+    this.tanggalTes,
+  });
+
+  @override
+  List<Object?> get props => [skor, jenisTes, tanggalTes];
+}
+
+/// BARU: User menghapus/reset data TOEFL
+class HapusToeflEvent extends AkademikEvent {
+  const HapusToeflEvent();
 }
 
 /// User menghapus mata kuliah dari daftar

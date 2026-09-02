@@ -39,11 +39,13 @@ class RiasecBloc extends Bloc<RiasecEvent, RiasecState> {
   // ============================================================
   // JAWAB Paired Comparison
   // Simpan chosen_riasec DAN not_chosen_riasec.
-  // REVISI: not_chosen_riasec tidak lagi dipakai untuk poin konsolasi
-  // (+1 seperti versi lama), tapi tetap disimpan karena
-  // RiasecCalculator.hitungSkorPaired butuh kedua dimensi untuk
-  // menghitung jumlahBanding_d (denominator tetap, maks 5 per dimensi).
-  // Dimensi yang menang → +1 (tally klasik), dimensi yang kalah → 0.
+  // not_chosen_riasec tetap disimpan karena RiasecCalculator.hitungSkorPaired
+  // butuh kedua dimensi untuk menambahkan +0 pada dimensi yang kalah (dimensi
+  // yang menang → +5). Catatan: versi RiasecCalculator saat ini tidak lagi
+  // menghitung/menyimpan jumlah berapa kali tiap dimensi ikut dibandingkan
+  // (statistik itu sudah dihapus karena tidak memengaruhi skor akhir), tapi
+  // not_chosen_riasec tetap wajib dikirim supaya dimensi yang kalah tercatat
+  // dengan benar (+0, bukan tidak tercatat sama sekali).
   // ============================================================
   void _onAnswerPaired(
       AnswerPairedComparisonEvent event, Emitter<RiasecState> emit) {
@@ -184,43 +186,50 @@ class RiasecBloc extends Bloc<RiasecEvent, RiasecState> {
               })
           .toList();
 
-      // ── 4. Hitung skor sesuai formula REVISI ─────────────────────────────
-      //   Paired  : tally menang murni (1) / kalah (0), dibagi jumlah
-      //             perbandingan per dimensi (denominator tetap, maks 5)
-      //   Likert  : normalisasi min–max TETAP (n_d×1 s.d. n_d×5),
-      //             bukan dibagi total dinamis → skor tetap normative
-      //   Gabungan: weighted proporsional jumlah soal tiap metode
-      //             (bobotPaired = 15/45, bobotLikert = 30/45),
-      //             bukan rata-rata 50/50 tanpa dasar seperti versi lama
-      final pairedRaw = RiasecCalculator.hitungSkorPaired(pairedAnswers);
-      final likertRaw = RiasecCalculator.hitungSkorLikert(likertAnswers);
+      // ── 4. Hitung skor dengan RiasecCalculator ───────────────────────────
+      //   Paired  : skorPaired_d = jumlahMenang_d × 5 (kalah = +0)
+      //   Likert  : totalLikert_d = jumlah semua skor Likert (1-5) per
+      //             dimensi (TIDAK dirata-rata)
+      //   Gabungan: skorAkhir_d = (skorPaired_d + totalLikert_d) / 2
+      //
+      // Catatan: hitungSkorPaired() dan hitungSkorLikert() sekarang langsung
+      // mengembalikan Map<String, int> per dimensi (bukan lagi objek
+      // PairedRaw/LikertRaw dengan field .skor/.totalSkor), karena
+      // statistik tambahan (jumlahBanding, jumlahSoal) sudah dihapus dari
+      // RiasecCalculator sebab tidak pernah dipakai di hitungSkorGabungan().
+      final skorPaired = RiasecCalculator.hitungSkorPaired(pairedAnswers);
+      final totalLikert = RiasecCalculator.hitungSkorLikert(likertAnswers);
 
-      final persenPaired = RiasecCalculator.persenPaired(
-        pairedRaw.menang,
-        pairedRaw.jumlahBanding,
-      );
-      final persenLikert = RiasecCalculator.persenLikert(
-        likertRaw.skor,
-        likertRaw.jumlahSoal,
+      final skorGabunganDouble = RiasecCalculator.hitungSkorGabungan(
+        skorPaired: skorPaired,
+        totalLikert: totalLikert,
       );
 
-      final skorGabungan = RiasecCalculator.hitungSkorGabungan(
-        persenPairedMap: persenPaired,
-        persenLikertMap: persenLikert,
-        jumlahSoalPaired: pairedAnswers.length,
-        jumlahSoalLikert: likertAnswers.length,
-        // mode default: RiasecCalculator.itemCount
-      );
+      // PENTING: skorGabunganDouble masih skor MENTAH -- persis kolom
+      // "Skor Akhir (mentah)" di Tabel 2 Excel, BUKAN kolom "Aktual %"
+      // yang ditampilkan ke pengguna di sana. Sebelum ditampilkan, skor
+      // mentah ini harus dinormalisasi dulu ke skala 0-100 relatif terhadap
+      // dimensi tertinggi orang itu sendiri -- sama seperti normalizeScores()
+      // di Excel (Skor Akhir_d / MAX(Skor Akhir semua dimensi) x 100).
+      // Tanpa langkah ini, yang tampil di layar adalah angka mentah
+      // (mis. 25, 18, 15, 13, 10, 8), bukan persentase (100, 72, 60, ...).
+      final skorNormalisasi =
+          RiasecCalculator.normalizeScores(skorGabunganDouble);
+
+      // Dibulatkan ke int supaya kompatibel dengan tipe data yang sudah
+      // dipakai di RiasecSubmitted (Map<String,int>).
+      final skorGabungan =
+          skorNormalisasi.map((k, v) => MapEntry(k, v.round()));
 
       // ── 5. Simpan hasil ke Firestore ─────────────────────────────────────
-      // Yang disimpan adalah skor PERSENTASE (0–100) tiap metode, bukan
-      // skor mentah, supaya konsisten dengan skala skorGabungan dan tidak
-      // perlu dihitung ulang saat ditampilkan di halaman hasil.
+      // Yang disimpan: skor Paired mentah (menang × 5) dan skor Likert
+      // total per dimensi (bukan lagi rata-rata), sebagai dasar audit/
+      // tampilan rincian di halaman hasil.
       final hasilRepo = HasilRiasecRepository();
       await hasilRepo.simpanHasil(
         mahasiswaId: event.mahasiswaId,
-        skorPc: persenPaired,
-        skorLikert: persenLikert,
+        skorPc: skorPaired,
+        skorLikert: totalLikert,
       );
 
       // ── 6. Emit hasil dengan skor gabungan ───────────────────────────────

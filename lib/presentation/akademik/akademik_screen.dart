@@ -29,6 +29,7 @@ import 'package:karirku/presentation/akademik/bloc/akademik_state.dart';
 import 'widgets/akademik_header_widget.dart';
 import 'widgets/mata_kuliah_row_widget.dart';
 import 'widgets/tambah_mata_kuliah_widget.dart';
+import 'widgets/sertifikasi_section_widget.dart'; // BARU
 
 class AkademikScreen extends StatelessWidget {
   final String mahasiswaId;
@@ -135,7 +136,8 @@ class _AkademikView extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              '${state.jumlahMK} mata kuliah dengan total ${state.totalSKS} SKS berhasil disimpan.',
+              '${state.jumlahMK} mata kuliah dengan total ${state.totalSKS} SKS berhasil disimpan.'
+              '${state.jumlahSertifikasiLulus > 0 ? ' Termasuk ${state.jumlahSertifikasiLulus} sertifikat uji kompetensi.' : ''}',
               textAlign: TextAlign.center,
               style: const TextStyle(
                 fontSize: 13,
@@ -275,6 +277,8 @@ class _LoadedView extends StatelessWidget {
                                 ),
                       );
                     }),
+                    // BARU: section sertifikasi uji kompetensi (opsional)
+                    const SertifikasiSectionWidget(),
                     const SizedBox(height: 16),
                   ],
                 ),
@@ -301,6 +305,7 @@ class _EmptyView extends StatelessWidget {
       children: [
         const SizedBox(height: 8),
         const TambahMataKuliahWidget(),
+        const SertifikasiSectionWidget(), // BARU
         const Expanded(
           child: Center(
             child: Column(

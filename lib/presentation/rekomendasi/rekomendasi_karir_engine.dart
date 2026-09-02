@@ -14,6 +14,20 @@ import 'rekomendasi_karir_data.dart';
 /// > Konfigurasi Rekomendasi), bukan lagi hardcode `static const`. Kalau
 /// dokumen itu belum pernah dibuat admin, dipakai nilai default yang sama
 /// seperti sebelumnya (60:40 dst) supaya perilaku sistem tidak berubah.
+///
+/// ── FIX (double-normalization SAW) ──
+/// `hitungSaw()` sebelumnya membagi `DataAkademikItem.nilai` dengan
+/// `_nilaiMaksimumAkademik` (default 4.0). Padahal `nilai` di situ SUDAH
+/// dalam skala 0.0–1.0 (berasal dari `nilaiNormalisasi` yang dihitung di
+/// `AkademikRepository.updateNilai()` / `NilaiHuruf.nilaiNormalisasi`).
+/// Akibatnya nilai akademik yang sudah bagus (mis. 0.85 = 85%) dibagi 4
+/// lagi jadi ~0.21, dan `persenSaw` yang dihasilkan jauh lebih kecil dari
+/// seharusnya — menurunkan `skorAkhir` semua kandidat secara sistematis.
+/// Sekarang `hitungSaw()` memakai `nilai` apa adanya (di-clamp 0–1 untuk
+/// jaga-jaga), sama seperti cara `AkademikRepository.hitungKesiapanSAW()`
+/// menghitungnya. Field `_nilaiMaksimumAkademik` tetap dipertahankan (dan
+/// tetap dibaca dari konfigurasi admin) supaya `PengaturanRekomendasi`
+/// tidak perlu diubah, tapi sekarang sudah TIDAK dipakai di `hitungSaw()`.
 class RekomendasiKarirEngine {
   final RekomendasiKarirRepository _repo;
   RekomendasiKarirEngine(this._repo);
@@ -25,6 +39,15 @@ class RekomendasiKarirEngine {
   double _bobotSaw = 0.4;
   double _bobotCoreFactor = 0.6;
   double _bobotSecondaryFactor = 0.4;
+
+  // ── FIX ──
+  // Field ini TIDAK lagi dipakai di hitungSaw() karena DataAkademikItem.nilai
+  // sudah dalam skala 0.0–1.0 (lihat catatan FIX di atas). Tetap dibaca dari
+  // konfigurasi admin (biar PengaturanRekomendasi tidak perlu diubah), hanya
+  // sekadar tidak dipakai untuk perhitungan SAW lagi. Kalau suatu saat ada
+  // sumber nilai akademik lain yang skalanya BUKAN 0–1 (misal IPK 0–4),
+  // field ini bisa dipakai lagi di titik itu.
+  // ignore: unused_field
   double _nilaiMaksimumAkademik = 4.0;
 
   // Tabel konversi GAP -> bobot nilai (standar Profile Matching / Kusrini).
@@ -168,22 +191,60 @@ class RekomendasiKarirEngine {
   // ───────────────────────────────────────────────────────────────────────
   // STEP 4 — SAW untuk % kesiapan akademik 1 kandidat karir. Sumbernya
   // data_akademik (input manual mahasiswa), BUKAN tes psikologi.
+  //
+  // ── FIX ──
+  // `DataAkademikItem.nilai` SUDAH dalam skala 0.0–1.0 ... (lihat catatan lama di atas)
+  //
+  // ── BARU: sertifikasi uji kompetensi (opsional) ──
+  // `sertifikasiUser` & `bobotSertifikasiPendukung` bersifat OPSIONAL.
+  // Kalau kosong (default), hasil hitung SAMA PERSIS seperti sebelum
+  // fitur sertifikasi ada — jadi tidak ada karir lama yang skornya
+  // bergeser cuma gara-gara fitur ini di-deploy.
+  //
+  // Sertifikasi HANYA menambah totalTerbobot & totalBobot kalau:
+  //  1. mahasiswa LULUS skema itu, DAN
+  //  2. skema itu ADA di bobotSertifikasiPendukung (artinya relevan utk
+  //     karir ini — datanya berasal dari field 'sertifikasi_pendukung'
+  //     pada dokumen karir, format sama seperti 'mk_pendukung').
+  // Kalau salah satu syarat tidak terpenuhi, entri itu di-SKIP TOTAL,
+  // bukan dihitung sebagai kontribusi 0 — supaya mahasiswa yang belum
+  // ikut uji kompetensi tidak dirugikan skornya (fitur betul-betul
+  // opsional, konsisten dengan AkademikRepository.hitungKesiapanSAW()).
   // ───────────────────────────────────────────────────────────────────────
   double hitungSaw({
     required List<DataAkademikItem> dataAkademikUser,
     required List<String> mkPendukung,
+    List<SertifikasiUserItem> sertifikasiUser = const [],
+    Map<String, double> bobotSertifikasiPendukung = const {},
   }) {
-    if (mkPendukung.isEmpty) return 0.0;
+    if (mkPendukung.isEmpty && bobotSertifikasiPendukung.isEmpty) return 0.0;
 
-    final bobotPerMk = 1.0 / mkPendukung.length;
-    double total = 0;
-    for (final mk in mkPendukung) {
-      final match = dataAkademikUser.where((d) => d.namaMk == mk);
-      final nilai = match.isEmpty ? 0.0 : match.first.nilai;
-      final normalisasi = (nilai / _nilaiMaksimumAkademik).clamp(0.0, 1.0);
-      total += normalisasi * bobotPerMk;
+    double totalTerbobot = 0;
+    double totalBobot = 0;
+
+    if (mkPendukung.isNotEmpty) {
+      final bobotPerMk = 1.0 / mkPendukung.length;
+      for (final mk in mkPendukung) {
+        final match = dataAkademikUser.where((d) => d.namaMk == mk);
+        final nilai = match.isEmpty ? 0.0 : match.first.nilai; // sudah 0.0–1.0
+        final normalisasi = nilai.clamp(0.0, 1.0);
+        totalTerbobot += normalisasi * bobotPerMk;
+        totalBobot += bobotPerMk;
+      }
     }
-    return total * 100;
+
+    // BARU: kontribusi sertifikasi — lihat penjelasan di komentar atas method.
+    for (final sert in sertifikasiUser) {
+      if (!sert.sudahLulus) continue;
+      final bobot = bobotSertifikasiPendukung[sert.skemaKey];
+      if (bobot == null) continue;
+      totalTerbobot +=
+          1.0 * bobot; // lulus = kontribusi penuh (setara nilai 1.0)
+      totalBobot += bobot;
+    }
+
+    if (totalBobot == 0) return 0.0;
+    return (totalTerbobot / totalBobot) * 100;
   }
 
   // ───────────────────────────────────────────────────────────────────────
@@ -206,6 +267,8 @@ class RekomendasiKarirEngine {
     final disc = await _repo.getHasilDisc(uid);
     final stern = await _repo.getHasilSternberg(uid);
     final dataAkademik = await _repo.getDataAkademik(uid);
+    // BARU: sertifikasi opsional — list bisa kosong, itu valid.
+    final sertifikasiUser = await _repo.getSertifikasiUser(uid);
     final semuaAturan = await _repo.getSemuaAturan();
 
     // 2. Rule-based -> 3 kandidat
@@ -242,9 +305,24 @@ class RekomendasiKarirEngine {
       rankingPm.add({'karir_id': aturan.krId, 'skor': skorPm});
 
       final mkPendukung = List<String>.from(karirData['mk_pendukung'] ?? []);
+
+      // BARU: 'sertifikasi_pendukung' pada dokumen karir — format sama
+      // seperti 'mk_pendukung' tapi berupa Map<skemaKey, bobot> karena
+      // tiap skema bisa punya bobot dukungan berbeda ke karir ini.
+      // Contoh dokumen karir: { ..., "sertifikasi_pendukung": { "webDeveloper": 0.6 } }
+      // Kalau field ini tidak ada / kosong -> perilaku identik dgn sebelum
+      // fitur sertifikasi ada.
+      final sertifikasiPendukungRaw =
+          karirData['sertifikasi_pendukung'] as Map<String, dynamic>? ?? {};
+      final bobotSertifikasiPendukung = sertifikasiPendukungRaw.map(
+        (k, v) => MapEntry(k, (v as num).toDouble()),
+      );
+
       final persenSaw = hitungSaw(
         dataAkademikUser: dataAkademik,
         mkPendukung: mkPendukung,
+        sertifikasiUser: sertifikasiUser,
+        bobotSertifikasiPendukung: bobotSertifikasiPendukung,
       );
       hasilSawList.add({'karir_id': aturan.krId, 'persen': persenSaw});
 

@@ -11,6 +11,7 @@
 
 import 'package:equatable/equatable.dart';
 import 'package:karirku/data/models/akademik/mata_kuliah_model.dart';
+import 'package:karirku/data/models/akademik/Sertifikasi_model.dart';
 
 abstract class AkademikState extends Equatable {
   const AkademikState();
@@ -34,6 +35,13 @@ class AkademikLoaded extends AkademikState {
 
   /// Daftar MK yang sudah dipilih user + nilainya
   final List<MataKuliahDiambilModel> mataKuliahDiambil;
+
+  /// BARU: sertifikasi yang sudah diisi user (OPSIONAL — boleh kosong,
+  /// hanya berisi skema yang sudah disentuh user, bukan 5 entry default)
+  final List<SertifikasiDiambilModel> sertifikasiDiambil;
+
+  /// BARU: data TOEFL (OPSIONAL, tunggal). Null = belum diisi.
+  final ToeflDataModel? toeflData;
 
   /// Sedang dalam proses menyimpan ke Firebase
   final bool isSubmitting;
@@ -59,11 +67,25 @@ class AkademikLoaded extends AkademikState {
   Set<String> get idMKDipilih =>
       mataKuliahDiambil.map((mk) => mk.mataKuliahId).toSet();
 
+  /// BARU: cari entri sertifikasi untuk 1 skema (null = belum diisi user)
+  SertifikasiDiambilModel? sertifikasiUntuk(SkemaSertifikasi skema) {
+    for (final s in sertifikasiDiambil) {
+      if (s.skema == skema) return s;
+    }
+    return null;
+  }
+
+  /// BARU: jumlah skema yang sudah dinyatakan Lulus (untuk info di header)
+  int get jumlahSertifikasiLulus =>
+      sertifikasiDiambil.where((s) => s.sudahLulus).length;
+
   const AkademikLoaded({
     required this.katalogMataKuliah,
     this.hasilPencarian = const [],
     this.keyword = '',
     this.mataKuliahDiambil = const [],
+    this.sertifikasiDiambil = const [],
+    this.toeflData,
     this.isSubmitting = false,
     this.errorValidasi,
   });
@@ -73,6 +95,9 @@ class AkademikLoaded extends AkademikState {
     List<MataKuliahModel>? hasilPencarian,
     String? keyword,
     List<MataKuliahDiambilModel>? mataKuliahDiambil,
+    List<SertifikasiDiambilModel>? sertifikasiDiambil,
+    ToeflDataModel? toeflData,
+    bool clearToefl = false,
     bool? isSubmitting,
     String? errorValidasi,
     bool clearError = false,
@@ -82,6 +107,8 @@ class AkademikLoaded extends AkademikState {
       hasilPencarian: hasilPencarian ?? this.hasilPencarian,
       keyword: keyword ?? this.keyword,
       mataKuliahDiambil: mataKuliahDiambil ?? this.mataKuliahDiambil,
+      sertifikasiDiambil: sertifikasiDiambil ?? this.sertifikasiDiambil,
+      toeflData: clearToefl ? null : (toeflData ?? this.toeflData),
       isSubmitting: isSubmitting ?? this.isSubmitting,
       errorValidasi: clearError ? null : (errorValidasi ?? this.errorValidasi),
     );
@@ -93,6 +120,8 @@ class AkademikLoaded extends AkademikState {
         hasilPencarian,
         keyword,
         mataKuliahDiambil,
+        sertifikasiDiambil,
+        toeflData,
         isSubmitting,
         errorValidasi,
       ];
@@ -110,13 +139,15 @@ class AkademikSubmitSuccess extends AkademikState {
   final int jumlahMK;
   final int totalSKS;
   final List<MataKuliahDiambilModel> daftarMK;
+  final int jumlahSertifikasiLulus; // BARU — default 0, tidak wajib ada
 
   const AkademikSubmitSuccess({
     required this.jumlahMK,
     required this.totalSKS,
     required this.daftarMK,
+    this.jumlahSertifikasiLulus = 0,
   });
 
   @override
-  List<Object?> get props => [jumlahMK, totalSKS];
+  List<Object?> get props => [jumlahMK, totalSKS, jumlahSertifikasiLulus];
 }

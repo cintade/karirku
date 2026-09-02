@@ -21,33 +21,30 @@ class HasilRiasecRepository {
 
   /// Simpan hasil akhir RIASEC ke Firestore.
   ///
-  /// [skorPc]      : persentase 0-100 hasil persenPaired() per dimensi,
-  ///                 contoh {'R': 100, 'I': 60, ...}
-  /// [skorLikert]  : persentase 0-100 hasil persenLikert() per dimensi,
-  ///                 contoh {'R': 100, 'I': 100, ...}
+  /// [skorPc]      : skor Paired Comparison mentah per dimensi
+  ///                 (jumlahMenang_d × 5), contoh {'R': 20, 'I': 10, ...}
+  /// [skorLikert]  : total skor Likert (1-5) per dimensi, DIJUMLAHKAN
+  ///                 (tidak dirata-rata), contoh {'R': 23, 'I': 17, ...}
   ///
-  /// REVISI: skor gabungan TIDAK LAGI dijumlah langsung (skorPc + skorLikert,
-  /// yang bisa menghasilkan skala 0-200 dan tidak sesuai bobot metode).
-  /// Sekarang dihitung lewat RiasecCalculator.hitungSkorGabungan, yaitu
-  /// weighted proporsional jumlah soal (15 Paired : 30 Likert = 1/3 : 2/3),
-  /// sama seperti yang dipakai di RiasecBloc & ditampilkan di HasilRiasecScreen
-  /// -- supaya field yang tersimpan di Firestore konsisten dengan yang
-  /// dilihat user, bukan dua hasil yang berbeda.
+  /// Skor gabungan dihitung lewat RiasecCalculator.hitungSkorGabungan
+  /// dengan rumus:
+  ///   skorAkhir_d = (skorPaired_d + totalLikert_d) / 2
+  /// -- sama seperti yang dipakai di RiasecBloc, supaya field yang
+  /// tersimpan di Firestore konsisten dengan yang dilihat user, bukan
+  /// dua hasil yang berbeda.
   Future<HasilRiasecModel> simpanHasil({
     required String mahasiswaId,
     required Map<String, int> skorPc,
     required Map<String, int> skorLikert,
-    int jumlahSoalPaired = 15,
-    int jumlahSoalLikert = 30,
   }) async {
     try {
-      // 1. Hitung skor gabungan per dimensi (weighted, bukan sum mentah)
-      final skorGabungan = RiasecCalculator.hitungSkorGabungan(
-        persenPairedMap: skorPc,
-        persenLikertMap: skorLikert,
-        jumlahSoalPaired: jumlahSoalPaired,
-        jumlahSoalLikert: jumlahSoalLikert,
+      // 1. Hitung skor gabungan per dimensi: (skorPaired + totalLikert) / 2
+      final skorGabunganDouble = RiasecCalculator.hitungSkorGabungan(
+        skorPaired: skorPc,
+        totalLikert: skorLikert,
       );
+      final skorGabungan =
+          skorGabunganDouble.map((k, v) => MapEntry(k, v.round()));
 
       // 2. Urutkan untuk cari 2 tertinggi → tipe dominan
       final sorted = skorGabungan.entries.toList()

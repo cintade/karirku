@@ -206,7 +206,7 @@ class _SplashScreenState extends State<SplashScreen>
 
                   const SizedBox(height: 6),
 
-                  const Text("Temukan jalur karier terbaik\nuntukmu bersama AI",
+                  const Text("Temukan jalur karier terbaik",
                       textAlign: TextAlign.center,
                       style: AppTypography.subtitle),
 

@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:karirku/data/models/akademik/mata_kuliah_model.dart';
+import 'package:karirku/data/models/akademik/Sertifikasi_model.dart';
 
 class AkademikRepository {
   final FirebaseFirestore _firestore;
@@ -7,6 +8,10 @@ class AkademikRepository {
   static const String _colMataKuliah = 'mata_kuliah';
   static const String _colDataAkademik = 'data_akademik';
   static const String _subColDiambil = 'mata_kuliah_diambil';
+  // BARU: subkoleksi sertifikasi, pola sama seperti _subColDiambil
+  static const String _subColSertifikasi = 'sertifikasi_diambil';
+  // BARU: koleksi relasi karir <-> skema sertifikasi (pola sama seperti makukar)
+  static const String _colSertifikasiKar = 'sertifikasikar';
 
   AkademikRepository({FirebaseFirestore? firestore})
       : _firestore = firestore ?? FirebaseFirestore.instance;
@@ -141,6 +146,142 @@ class AkademikRepository {
     }
   }
 
+  // ─────────────────────────────────────────────
+  // SERTIFIKASI UJI KOMPETENSI (BARU — opsional, tidak wajib diisi)
+  // ─────────────────────────────────────────────
+
+  /// Ambil sertifikasi yang sudah diisi mahasiswa.
+  /// Bisa mengembalikan list kosong — itu valid, bukan error.
+  Future<List<SertifikasiDiambilModel>> getSertifikasiDiambil(
+    String mahasiswaId,
+  ) async {
+    try {
+      final snap = await _firestore
+          .collection(_colDataAkademik)
+          .doc(mahasiswaId)
+          .collection(_subColSertifikasi)
+          .get();
+
+      return snap.docs
+          .map((doc) => SertifikasiDiambilModel.fromFirestore(doc))
+          .toList();
+    } catch (e) {
+      throw Exception('Gagal memuat data sertifikasi: $e');
+    }
+  }
+
+  /// Simpan/update satu entri sertifikasi.
+  /// Document id = skema.key → otomatis upsert, tidak mungkin duplikat
+  /// per skema per mahasiswa.
+  Future<void> simpanSertifikasi({
+    required String mahasiswaId,
+    required SertifikasiDiambilModel sertifikasi,
+  }) async {
+    try {
+      await _firestore
+          .collection(_colDataAkademik)
+          .doc(mahasiswaId)
+          .collection(_subColSertifikasi)
+          .doc(sertifikasi.skema.key)
+          .set(sertifikasi.toFirestore(), SetOptions(merge: true));
+    } catch (e) {
+      throw Exception('Gagal menyimpan sertifikasi: $e');
+    }
+  }
+
+  /// Hapus satu entri sertifikasi (mis. user salah pilih, mau reset ke kosong).
+  Future<void> hapusSertifikasi({
+    required String mahasiswaId,
+    required SkemaSertifikasi skema,
+  }) async {
+    try {
+      await _firestore
+          .collection(_colDataAkademik)
+          .doc(mahasiswaId)
+          .collection(_subColSertifikasi)
+          .doc(skema.key)
+          .delete();
+    } catch (e) {
+      throw Exception('Gagal menghapus sertifikasi: $e');
+    }
+  }
+
+  /// Ambil bobot skema sertifikasi yang relevan untuk satu karir,
+  /// dari koleksi sertifikasikar (pola sama seperti makukar untuk MK).
+  /// Karir yang tidak punya baris relasi -> map kosong -> sertifikasi
+  /// tidak mempengaruhi skor karir tsb sama sekali.
+  Future<Map<SkemaSertifikasi, double>> getBobotSertifikasiUntukKarir(
+    String karirId,
+  ) async {
+    try {
+      final snap = await _firestore
+          .collection(_colSertifikasiKar)
+          .where('karirId', isEqualTo: karirId)
+          .get();
+
+      final result = <SkemaSertifikasi, double>{};
+      for (final doc in snap.docs) {
+        final data = doc.data();
+        final skema = SkemaSertifikasi.fromKey(data['skema'] as String? ?? '');
+        final bobot = (data['sertPrioritas'] as num?)?.toDouble() ?? 0.0;
+        result[skema] = bobot;
+      }
+      return result;
+    } catch (e) {
+      throw Exception('Gagal memuat bobot sertifikasi karir: $e');
+    }
+  }
+
+  // ─────────────────────────────────────────────
+  // TOEFL (BARU — opsional, data tunggal per mahasiswa, terpisah dari
+  // 5 skema uji kompetensi karena bukan skema kompetensi teknis).
+  // Disimpan sebagai field 'toefl' langsung di dokumen data_akademik/{uid},
+  // bukan subkoleksi, karena hanya ada 1 nilai per mahasiswa (bukan
+  // berulang seperti sertifikasi). TIDAK dipakai di hitungKesiapanSAW() —
+  // murni data pelengkap/tampilan, sama seperti skema "Lainnya".
+  // ─────────────────────────────────────────────
+
+  /// Ambil data TOEFL mahasiswa. Null kalau belum pernah diisi — itu valid.
+  Future<ToeflDataModel?> getToefl(String mahasiswaId) async {
+    try {
+      final doc =
+          await _firestore.collection(_colDataAkademik).doc(mahasiswaId).get();
+      final data = doc.data();
+      final toeflMap = data?['toefl'] as Map<String, dynamic>?;
+      if (toeflMap == null) return null;
+      return ToeflDataModel.fromMap(toeflMap);
+    } catch (e) {
+      throw Exception('Gagal memuat data TOEFL: $e');
+    }
+  }
+
+  /// Simpan/update data TOEFL.
+  Future<void> simpanToefl({
+    required String mahasiswaId,
+    required ToeflDataModel toefl,
+  }) async {
+    try {
+      await _firestore.collection(_colDataAkademik).doc(mahasiswaId).set(
+        {'toefl': toefl.toMap()},
+        SetOptions(merge: true),
+      );
+    } catch (e) {
+      throw Exception('Gagal menyimpan data TOEFL: $e');
+    }
+  }
+
+  /// Hapus/reset data TOEFL.
+  Future<void> hapusToefl(String mahasiswaId) async {
+    try {
+      await _firestore.collection(_colDataAkademik).doc(mahasiswaId).set(
+        {'toefl': FieldValue.delete()},
+        SetOptions(merge: true),
+      );
+    } catch (e) {
+      throw Exception('Gagal menghapus data TOEFL: $e');
+    }
+  }
+
   /// Update nilai satu mata kuliah.
   /// FIX: field name disesuaikan dengan toFirestore() di model
   ///      (camelCase, bukan snake_case) agar konsisten.
@@ -196,12 +337,22 @@ class AkademikRepository {
   }
 
   /// Hitung total % kesiapan akademik untuk SAW.
-  /// Rumus: Σ(nilaiNormalisasi × bobot_mk) / Σ(bobot_mk) × 100
-  /// Catatan: bobot_mk diasumsikan sama (1.0 per MK) jika tidak ada
-  /// tabel prioritas; bisa diisi dari mapping karir jika tersedia.
+  /// Rumus: Σ(nilaiNormalisasi × bobot) / Σ(bobot) × 100
+  ///
+  /// BARU: daftarSertifikasi & bobotPerSertifikasi bersifat OPSIONAL.
+  /// - Kalau mahasiswa tidak isi sertifikasi sama sekali → parameter
+  ///   kosong/null → hasil hitung SAMA PERSIS seperti sebelum fitur ini ada.
+  /// - Entri sertifikasi yang belum lulus ATAU skemanya tidak relevan ke
+  ///   karir ini (tidak ada di bobotPerSertifikasi) di-SKIP total — tidak
+  ///   ikut menambah totalTerbobot MAUPUN totalBobot. Ini penting: kalau
+  ///   ikut menambah totalBobot dengan kontribusi 0, mahasiswa yang belum
+  ///   ikut uji akan dirugikan (skornya turun) padahal fiturnya opsional.
   double hitungKesiapanSAW(
     List<MataKuliahDiambilModel> daftarMK, {
     Map<String, double>? bobotPerMK, // key = mataKuliahId
+    List<SertifikasiDiambilModel>? daftarSertifikasi,
+    Map<SkemaSertifikasi, double>?
+        bobotPerSertifikasi, // dari sertifikasikar, khusus 1 karir
   }) {
     if (daftarMK.isEmpty) return 0.0;
 
@@ -211,6 +362,14 @@ class AkademikRepository {
     for (final mk in daftarMK) {
       final bobot = bobotPerMK?[mk.mataKuliahId] ?? 1.0;
       totalTerbobot += mk.nilaiNormalisasi * bobot;
+      totalBobot += bobot;
+    }
+
+    for (final sert in daftarSertifikasi ?? const []) {
+      if (!sert.sudahLulus) continue; // belum uji / tidak lulus -> skip
+      final bobot = bobotPerSertifikasi?[sert.skema];
+      if (bobot == null) continue; // skema tidak relevan ke karir ini -> skip
+      totalTerbobot += sert.nilaiNormalisasi * bobot; // nilaiNormalisasi = 1.0
       totalBobot += bobot;
     }
 

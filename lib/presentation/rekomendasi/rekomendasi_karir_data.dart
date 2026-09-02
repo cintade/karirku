@@ -26,8 +26,8 @@ class HasilRiasec {
     };
 
     final totalSkor = skorRaw.values.fold(0.0, (s, v) => s + v);
-    final skorNormal = skorRaw.map(
-        (k, v) => MapEntry(k, totalSkor > 0 ? (v / totalSkor) * 5.0 : 0.0));
+    final skorNormal = skorRaw.map((k, v) => MapEntry(
+        k, totalSkor > 0 ? (v / totalSkor) * 5.0 : 0.0)); //dinormalisasikan
 
     final dominan = (data['tipe_dominan'] as String? ?? '').toUpperCase();
     final dominanList = dominan.split('').where((c) => c != '/').toList();
@@ -169,6 +169,28 @@ class DataAkademikItem {
         nilai: nilai ?? this.nilai,
         semester: semester ?? this.semester,
       );
+}
+
+/// BARU: satu entri sertifikasi uji kompetensi yang sudah diisi mahasiswa
+/// (opsional). Dipakai engine untuk menambah skor SAW kalau mahasiswa
+/// lulus skema yang relevan dengan karir yang sedang dihitung.
+class SertifikasiUserItem {
+  final String
+      skemaKey; // cocok dengan SkemaSertifikasi.key, mis. "webDeveloper"
+  final bool sudahLulus;
+
+  const SertifikasiUserItem({
+    required this.skemaKey,
+    required this.sudahLulus,
+  });
+
+  factory SertifikasiUserItem.fromMap(Map<String, dynamic> d,
+      {required String skemaKey}) {
+    return SertifikasiUserItem(
+      skemaKey: skemaKey,
+      sudahLulus: (d['status'] as String? ?? '') == 'lulus',
+    );
+  }
 }
 
 /// Opsi mata kuliah dari koleksi master (untuk dropdown).
@@ -321,6 +343,24 @@ class RekomendasiKarirRepository {
         .map((d) => DataAkademikItem.fromMap(d.data(), docId: d.id))
         .toList()
       ..sort((a, b) => (a.semester ?? 0).compareTo(b.semester ?? 0));
+  }
+
+  // BARU: sertifikasi uji kompetensi (opsional). List kosong = mahasiswa
+  // belum isi apapun -> ini VALID, bukan error, dan sengaja tidak throw
+  // supaya prosesRekomendasi() tidak gagal cuma gara-gara fitur opsional ini.
+  Future<List<SertifikasiUserItem>> getSertifikasiUser(String uid) async {
+    try {
+      final snap = await _db
+          .collection('data_akademik')
+          .doc(uid)
+          .collection('sertifikasi_diambil')
+          .get();
+      return snap.docs
+          .map((d) => SertifikasiUserItem.fromMap(d.data(), skemaKey: d.id))
+          .toList();
+    } catch (_) {
+      return [];
+    }
   }
 
   Future<List<MataKuliahRingkas>> getMataKuliahOptions() async {
